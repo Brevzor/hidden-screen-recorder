@@ -9,6 +9,7 @@ mod hotkeys;
 mod i18n;
 mod recorder;
 mod speex;
+mod tray;
 mod window;
 
 fn main() -> eframe::Result<()> {

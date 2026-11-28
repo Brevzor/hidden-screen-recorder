@@ -47,7 +47,6 @@ pub struct AppConfig {
     pub output_dir: PathBuf,
     pub filename_template: String,
     pub logging_enabled: bool,
-    pub hide_window: bool,
     pub shortcuts: Shortcuts,
 }
 
@@ -82,7 +81,6 @@ impl Default for AppConfig {
             output_dir,
             filename_template: crate::filename::DEFAULT_TEMPLATE.to_owned(),
             logging_enabled: false,
-            hide_window: true,
             shortcuts: Shortcuts::default(),
         }
     }
@@ -312,7 +310,7 @@ mod tests {
     }
 
     #[test]
-    fn old_settings_keep_hidden_mode_and_disable_logging() {
+    fn old_settings_use_defaults_and_disable_logging() {
         let config: AppConfig = serde_json::from_str(r#"{"fps":60,"microphone":true}"#).unwrap();
         assert_eq!(config.fps, 60);
         assert!(config.microphone);
@@ -323,7 +321,6 @@ mod tests {
             NoiseSuppressionMethod::Rnnoise
         );
         assert_eq!(config.microphone_suppression_db, -30);
-        assert!(config.hide_window);
         assert!(!config.logging_enabled);
         assert_eq!(config.shortcuts, Shortcuts::default());
         assert_eq!(config.language, None);
@@ -334,7 +331,6 @@ mod tests {
     fn new_preferences_survive_serialization() {
         let config = AppConfig {
             logging_enabled: true,
-            hide_window: false,
             audio_buffer_ms: 500,
             audio_device_timestamps: false,
             microphone_threshold_db: Some(-38.0),
@@ -356,7 +352,6 @@ mod tests {
         let json = serde_json::to_string(&config).unwrap();
         let restored: AppConfig = serde_json::from_str(&json).unwrap();
         assert!(restored.logging_enabled);
-        assert!(!restored.hide_window);
         assert_eq!(restored.audio_buffer_ms, 500);
         assert!(!restored.audio_device_timestamps);
         assert_eq!(restored.microphone_threshold_db, Some(-38.0));
