@@ -8,15 +8,28 @@ mod filename;
 mod hotkeys;
 mod i18n;
 mod recorder;
+mod single_instance;
 mod speex;
 mod tray;
 mod window;
 
 fn main() -> eframe::Result<()> {
+    let (single_instance, instance_warning) = match single_instance::SingleInstance::acquire() {
+        Ok(single_instance::Startup::Primary(guard)) => (Some(guard), None),
+        Ok(single_instance::Startup::Secondary) => return Ok(()),
+        Err(error) => (
+            None,
+            Some(crate::msg!(
+                "Could not enable single-instance mode: {error}",
+                "Не удалось включить режим одного экземпляра: {error}"
+            )),
+        ),
+    };
     let (config, warning) = match config::AppConfig::load() {
         Ok(loaded) => loaded,
         Err(error) => (config::AppConfig::default(), Some(error)),
     };
+    let warning = i18n::Message::join([warning, instance_warning].into_iter().flatten());
     debug_log::set_enabled(config.logging_enabled);
     debug_log::reset();
     debug_log::write("hidden-screen-recorder started");
@@ -35,7 +48,10 @@ fn main() -> eframe::Result<()> {
         },
         Box::new(move |cc| {
             Ok(Box::new(app::HiddenScreenRecorderApp::new(
-                cc, config, warning,
+                cc,
+                config,
+                warning,
+                single_instance,
             )))
         }),
     )

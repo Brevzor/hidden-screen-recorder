@@ -27,6 +27,7 @@ use crate::{
     debug_log,
     hotkeys::{self, HotkeyController, HotkeyEvent, Shortcut},
     recorder::{RecorderEvent, RecorderManager},
+    single_instance::SingleInstance,
     tray::{Tray, TrayCommand, TraySnapshot, TrayStatus},
 };
 
@@ -118,6 +119,7 @@ pub struct HiddenScreenRecorderApp {
     quit_pending: bool,
     tray: Option<Tray>,
     tray_commands: Receiver<TrayCommand>,
+    single_instance: Option<SingleInstance>,
     hotkey_worker: Option<std::thread::JoinHandle<()>>,
     stop_hotkey_available: bool,
     stop_signal: Arc<AtomicBool>,
@@ -135,6 +137,7 @@ impl HiddenScreenRecorderApp {
         cc: &eframe::CreationContext<'_>,
         mut config: AppConfig,
         initial_warning: Option<Message>,
+        single_instance: Option<SingleInstance>,
     ) -> Self {
         debug_log::write("creating application UI");
         configure_style(&cc.egui_ctx);
@@ -200,6 +203,7 @@ impl HiddenScreenRecorderApp {
             quit_pending: false,
             tray,
             tray_commands,
+            single_instance,
             hotkey_worker,
             stop_hotkey_available: false,
             stop_signal,
@@ -485,6 +489,7 @@ impl HiddenScreenRecorderApp {
     fn show_window(&mut self, ctx: &egui::Context) {
         if let Some(window) = self.window {
             crate::window::set_taskbar_visible(window, true);
+            crate::window::activate_window(window);
         }
         ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd(ViewportCommand::MousePassthrough(false));
@@ -504,6 +509,18 @@ impl HiddenScreenRecorderApp {
         ctx.send_viewport_cmd(ViewportCommand::Focus);
         self.window_hidden = false;
         debug_log::write("window shown from tray");
+    }
+
+    fn activate_window(&mut self, ctx: &egui::Context) {
+        if self.window_hidden {
+            self.show_window(ctx);
+        } else {
+            if let Some(window) = self.window {
+                crate::window::activate_window(window);
+            }
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(ViewportCommand::Focus);
+        }
     }
 
     fn hide_to_tray(&mut self, ctx: &egui::Context) {
@@ -1159,6 +1176,15 @@ impl HiddenScreenRecorderApp {
 
 impl eframe::App for HiddenScreenRecorderApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self
+            .single_instance
+            .as_ref()
+            .is_some_and(SingleInstance::show_requested)
+        {
+            debug_log::write("single-instance activation requested by another launch");
+            self.activate_window(ctx);
+        }
+
         while let Ok(command) = self.tray_commands.try_recv() {
             debug_log::write(format!("tray command received: {command:?}"));
             match command {
