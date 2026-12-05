@@ -8,9 +8,10 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::UI::Shell::{ITaskbarList, TaskbarList};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GWL_EXSTYLE, GetWindowLongPtrW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowDisplayAffinity, SetWindowLongPtrW,
-    SetWindowPos, ShowWindow, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    GWL_EXSTYLE, GetWindowLongPtrW, SW_HIDE, SW_RESTORE, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow,
+    SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, ShowWindow, WDA_EXCLUDEFROMCAPTURE,
+    WDA_NONE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 
 pub fn app_icon(recording: bool) -> eframe::egui::IconData {
@@ -109,6 +110,13 @@ pub fn set_taskbar_visible(window: HWND, visible: bool) {
             result.is_ok(),
             taskbar_result.is_ok()
         ));
+    }
+}
+
+pub fn activate_window(window: HWND) {
+    unsafe {
+        let _ = ShowWindow(window, SW_RESTORE);
+        let _ = SetForegroundWindow(window);
     }
 }
 
