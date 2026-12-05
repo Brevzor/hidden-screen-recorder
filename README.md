@@ -28,7 +28,7 @@ A native Windows screen recorder built with Rust. Saves H.264 / AAC video to MP4
 - **Live levels** — green meters show output after microphone noise suppression, threshold and volume gain, before and during recording; red indicates clipping. With both sources off, the MP4 contains a silent AAC track.
 - **Microphone threshold** — the compact button beside microphone volume opens a noise gate setting (off by default, −60 to −10 dBFS). A marker on the slider shows the threshold; short hold and smooth transitions avoid abrupt cuts. The gate measures input before gain and leaves system audio unchanged.
 - **Noise suppression** — RNNoise is enabled by default, including on the first launch after updating earlier settings. Later user choices are preserved. Speex offers adjustable suppression from 0 to −60 dB (−30 dB by default). Both run locally. Controls are in the microphone filter panel.
-- **Tray control** — the window minimizes to the notification area while recording. The tray menu starts and stops recording, shows or hides the window, and quits. A red badge on the tray icon indicates recording, and the window is excluded from its own recordings.
+- **Hidden window & tray control** — hides the window and taskbar icon while recording (on by default), excluding the window from screen capture and screen sharing; turning this off keeps the window visible with a red badge on the taskbar icon. Enabling **Show tray icon** (off by default) keeps an icon in the notification area to start/stop recording, show/hide the window, and keep the app running in the tray when closing the window.
 - **Auto-stop** — set a time limit or record without one.
 - **Filenames** — custom templates such as `Game_{d}_{t}`; hover `?` for all variables. Existing recordings are never overwritten.
 - **EN / RU** — follows the Windows display language; switch beside the GitHub icon. Your choice is saved. Other system languages default to English.
@@ -41,7 +41,7 @@ A native Windows screen recorder built with Rust. Saves H.264 / AAC video to MP4
 
 **Windows 10 / 11 x64.** No Rust installation required for the prebuilt exe. If no binary release is available, build below.
 
-The exe can be renamed before launch. Closing the window keeps the app in the tray; use **Quit** in the tray menu to exit. Hiding the window does not hide the process from Task Manager. Capture exclusion requires Windows 10 2004+; GDI is used when the initial Windows Graphics Capture check fails.
+The exe can be renamed before launch. When **Show tray icon** is on, closing the window keeps the app in the tray; use **Quit** in the tray menu to exit. Hiding the window does not hide the process from Task Manager. Capture exclusion requires Windows 10 2004+; GDI is used when the initial Windows Graphics Capture check fails.
 
 ## Build
 

@@ -114,6 +114,7 @@ pub struct HiddenScreenRecorderApp {
     last_output: Option<PathBuf>,
     window: Option<HWND>,
     window_hidden: bool,
+    restore_after_recording: bool,
     last_visible_position: Option<Pos2>,
     close_pending: bool,
     quit_pending: bool,
@@ -168,12 +169,19 @@ impl HiddenScreenRecorderApp {
             ),
         };
         let (window, window_warning) = match crate::window::native_handle(cc) {
-            Ok(window) => (Some(window), None),
+            Ok(window) => (
+                Some(window),
+                crate::window::set_capture_excluded(window, config.hide_window).err(),
+            ),
             Err(error) => (None, Some(error)),
         };
-        let (tray, tray_commands, tray_warning) = match Tray::new(&cc.egui_ctx) {
-            Ok((tray, commands)) => (Some(tray), commands, None),
-            Err(error) => (None, mpsc::channel::<TrayCommand>().1, Some(error)),
+        let (tray, tray_commands, tray_warning) = if config.show_tray_icon {
+            match Tray::new(&cc.egui_ctx) {
+                Ok((tray, commands)) => (Some(tray), commands, None),
+                Err(error) => (None, mpsc::channel::<TrayCommand>().1, Some(error)),
+            }
+        } else {
+            (None, mpsc::channel::<TrayCommand>().1, None)
         };
         let warning = Message::join(
             [
@@ -185,6 +193,7 @@ impl HiddenScreenRecorderApp {
             .into_iter()
             .flatten(),
         );
+        let capture_excluded = config.hide_window;
         let mut app = Self {
             config,
             monitors,
@@ -198,6 +207,7 @@ impl HiddenScreenRecorderApp {
             last_output: None,
             window,
             window_hidden: false,
+            restore_after_recording: false,
             last_visible_position: None,
             close_pending: false,
             quit_pending: false,
@@ -210,7 +220,7 @@ impl HiddenScreenRecorderApp {
             hotkey_controller,
             editing_hotkey: None,
             hotkey_error: None,
-            capture_excluded: false,
+            capture_excluded,
             recording_icon: false,
             audio_preview: None,
             audio_levels: [0.0; 2],
@@ -243,6 +253,9 @@ impl HiddenScreenRecorderApp {
     }
 
     fn update_window_and_audio(&mut self, ctx: &egui::Context) {
+        if self.capture_excluded != self.config.hide_window {
+            self.set_capture_excluded(self.config.hide_window);
+        }
         let recording = matches!(self.state, AppState::Recording | AppState::Stopping);
         if recording != self.recording_icon {
             self.recording_icon = recording;
@@ -391,10 +404,15 @@ impl HiddenScreenRecorderApp {
             .set_stop_signal(self.stop_signal.clone());
         self.warning = None;
         self.save_config();
-        self.set_capture_excluded(true);
-        self.hide_to_tray(ctx);
+        let was_visible = !self.window_hidden;
+        if self.config.hide_window {
+            self.hide_window(ctx);
+            self.restore_after_recording = was_visible;
+        } else {
+            self.restore_after_recording = false;
+        }
         self.state = AppState::Preparing(Instant::now() + Duration::from_millis(450));
-        debug_log::write("window hidden to tray; state changed to Preparing");
+        debug_log::write("recording preparation started; state changed to Preparing");
     }
 
     fn start_capture_if_ready(&mut self, ctx: &egui::Context) {
@@ -404,8 +422,10 @@ impl HiddenScreenRecorderApp {
         if self.stop_signal.load(Ordering::Acquire) {
             debug_log::write("capture start cancelled by stop signal");
             self.state = AppState::Idle;
-            self.set_capture_excluded(false);
-            if !self.window_hidden {
+            let should_show =
+                self.window_hidden && (self.restore_after_recording || self.tray.is_none());
+            self.restore_after_recording = false;
+            if should_show {
                 self.show_window(ctx);
             }
             return;
@@ -430,8 +450,10 @@ impl HiddenScreenRecorderApp {
         match self.state {
             AppState::Preparing(_) => {
                 self.state = AppState::Idle;
-                self.set_capture_excluded(false);
-                if !self.window_hidden {
+                let should_show =
+                    self.window_hidden && (self.restore_after_recording || self.tray.is_none());
+                self.restore_after_recording = false;
+                if should_show {
                     self.show_window(ctx);
                 }
                 debug_log::write("recording preparation cancelled");
@@ -467,8 +489,10 @@ impl HiddenScreenRecorderApp {
                 self.recorder.clear();
                 self.recorder_events = None;
                 self.state = AppState::Idle;
-                self.set_capture_excluded(false);
-                if !self.window_hidden {
+                let should_show = !self.close_pending
+                    && (!self.window_hidden || self.restore_after_recording || self.tray.is_none());
+                self.restore_after_recording = false;
+                if should_show {
                     self.show_window(ctx);
                 }
             }
@@ -476,11 +500,11 @@ impl HiddenScreenRecorderApp {
                 // Keep a finalization failure visible even if close was requested.
                 self.close_pending = false;
                 self.quit_pending = false;
+                self.restore_after_recording = false;
                 self.warning = Some(message);
                 self.recorder.clear();
                 self.recorder_events = None;
                 self.state = AppState::Idle;
-                self.set_capture_excluded(false);
                 self.show_window(ctx);
             }
         }
@@ -508,7 +532,8 @@ impl HiddenScreenRecorderApp {
         }
         ctx.send_viewport_cmd(ViewportCommand::Focus);
         self.window_hidden = false;
-        debug_log::write("window shown from tray");
+        self.restore_after_recording = false;
+        debug_log::write("window shown");
     }
 
     fn activate_window(&mut self, ctx: &egui::Context) {
@@ -523,14 +548,26 @@ impl HiddenScreenRecorderApp {
         }
     }
 
-    fn hide_to_tray(&mut self, ctx: &egui::Context) {
-        if self.window_hidden || self.tray.is_none() {
+    fn hide_window(&mut self, ctx: &egui::Context) {
+        if self.window_hidden {
             return;
         }
         self.remember_window_position(ctx);
         self.park_window(ctx);
         self.window_hidden = true;
-        debug_log::write("window hidden to tray");
+        debug_log::write(if self.tray.is_some() {
+            "window hidden to tray"
+        } else {
+            "window completely hidden"
+        });
+    }
+
+    fn hide_to_tray(&mut self, ctx: &egui::Context) {
+        if self.tray.is_none() {
+            return;
+        }
+        self.restore_after_recording = false;
+        self.hide_window(ctx);
     }
 
     fn toggle_window(&mut self, ctx: &egui::Context) {
@@ -539,6 +576,27 @@ impl HiddenScreenRecorderApp {
         } else {
             self.hide_to_tray(ctx);
         }
+    }
+
+    fn set_tray_enabled(&mut self, ctx: &egui::Context, enabled: bool) {
+        if enabled {
+            if self.tray.is_none() {
+                match Tray::new(ctx) {
+                    Ok((tray, commands)) => {
+                        self.tray = Some(tray);
+                        self.tray_commands = commands;
+                        self.sync_tray();
+                    }
+                    Err(error) => {
+                        self.warning = Some(error);
+                    }
+                }
+            }
+        } else if self.tray.is_some() {
+            self.tray = None;
+            self.tray_commands = mpsc::channel().1;
+        }
+        self.save_config();
     }
 
     fn remember_window_position(&mut self, ctx: &egui::Context) {
@@ -1118,17 +1176,31 @@ impl HiddenScreenRecorderApp {
                                         ui.label(format!("{}: {example}", language.text("Example", "Пример")));
                                     });
                             });
-                            ui.add_space(5.0);
+                            ui.add_space(3.0);
                             ui.separator();
-                            ui.add_space(5.0);
+                            ui.add_space(3.0);
+                            toggle_row(ui, language.text("Hide window while recording", "Скрывать окно при записи"), &mut self.config.hide_window)
+                                .on_hover_text(language.text(
+                                    "Hide the window and taskbar icon while recording.",
+                                    "Скрывает окно и значок на панели задач во время записи.",
+                                ));
+                            if toggle_row(ui, language.text("Show tray icon", "Значок в трее"), &mut self.config.show_tray_icon)
+                                .on_hover_text(language.text(
+                                    "Keep an icon in the notification area. Turn off to hide the app completely while recording and control it only with shortcuts.",
+                                    "Показывать значок в области уведомлений. Если отключить, приложение полностью скрывается во время записи и управляется только горячими клавишами.",
+                                ))
+                                .changed()
+                            {
+                                self.set_tray_enabled(ctx, self.config.show_tray_icon);
+                            }
                             if toggle_row(ui, language.text("Diagnostic logs", "Журнал диагностики"), &mut self.config.logging_enabled)
                                 .on_hover_text(language.text("Write hidden-screen-recorder-debug.log next to the app. Disabled by default.", "Файл hidden-screen-recorder-debug.log рядом с программой. По умолчанию выключено.")).changed() {
                                 debug_log::set_enabled(self.config.logging_enabled);
                                 debug_log::write("diagnostic logging enabled");
                             }
-                            ui.add_space(8.0);
+                            ui.add_space(4.0);
                             ui.separator();
-                            ui.add_space(6.0);
+                            ui.add_space(4.0);
                             self.render_hotkey_settings(ui);
                         });
                         });
@@ -1232,6 +1304,10 @@ impl eframe::App for HiddenScreenRecorderApp {
             }
         }
 
+        // Apply a capture setting changed by this frame before the next capture.
+        if self.capture_excluded != self.config.hide_window {
+            self.update_window_and_audio(ctx);
+        }
         self.sync_tray();
         // A hidden viewport still has to process hotkeys and recorder events.
         ctx.request_repaint_after(Duration::from_millis(80));
