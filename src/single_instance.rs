@@ -4,7 +4,7 @@ use windows::Win32::Foundation::{
 use windows::Win32::System::Threading::{
     CreateEventW, CreateMutexW, SetEvent, WaitForSingleObject,
 };
-use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
+use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
 use windows::core::{Result, w};
 
 pub enum Startup {
@@ -33,7 +33,11 @@ impl SingleInstance {
     ) -> Result<Startup> {
         let mutex = unsafe { CreateMutexW(None, true, mutex_name) }?;
         if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
-            // A primary instance is already running. Signal it to restore its window.
+            // Grant foreground activation before signaling so the primary can
+            // raise its window as soon as it wakes up.
+            unsafe {
+                let _ = AllowSetForegroundWindow(ASFW_ANY);
+            }
             if let Ok(show_event) = unsafe { CreateEventW(None, false, false, event_name) } {
                 unsafe {
                     let _ = SetEvent(show_event);
@@ -41,7 +45,6 @@ impl SingleInstance {
                 }
             }
             unsafe {
-                let _ = AllowSetForegroundWindow(ASFW_ANY);
                 let _ = CloseHandle(mutex);
             }
             return Ok(Startup::Secondary);
@@ -102,4 +105,3 @@ mod tests {
         assert!(matches!(new_primary, Startup::Primary(_)));
     }
 }
-
