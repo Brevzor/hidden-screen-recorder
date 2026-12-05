@@ -115,15 +115,9 @@ impl Tray {
 
         let tray_sender = sender;
         let tray_ctx = ctx.clone();
+        let left_clicks = LeftClickFilter::default();
         TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
-            if matches!(
-                event,
-                TrayIconEvent::Click {
-                    button: MouseButton::Left,
-                    button_state: MouseButtonState::Up,
-                    ..
-                }
-            ) {
+            if left_clicks.should_toggle(&event) {
                 if let Ok(sender) = tray_sender.lock() {
                     let _ = sender.send(TrayCommand::ToggleWindow);
                 }
@@ -226,4 +220,89 @@ fn menu_error(error: tray_icon::menu::Error) -> Message {
         "Could not build the tray menu: {error}",
         "Не удалось создать меню в трее: {error}"
     )
+}
+
+#[derive(Default)]
+struct LeftClickFilter {
+    ignore_next_left_up: std::sync::atomic::AtomicBool,
+}
+
+impl LeftClickFilter {
+    fn should_toggle(&self, event: &TrayIconEvent) -> bool {
+        use std::sync::atomic::Ordering;
+        match event {
+            TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Down,
+                ..
+            } => {
+                self.ignore_next_left_up.store(false, Ordering::Relaxed);
+                false
+            }
+            TrayIconEvent::DoubleClick {
+                button: MouseButton::Left,
+                ..
+            } => {
+                // Windows emits WM_LBUTTONUP after WM_LBUTTONDBLCLK; skip that
+                // second release so double-clicking toggles the window once.
+                self.ignore_next_left_up.store(true, Ordering::Relaxed);
+                false
+            }
+            TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } => !self.ignore_next_left_up.swap(false, Ordering::Relaxed),
+            _ => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tray_icon::{Rect, TrayIconId, dpi::PhysicalPosition};
+
+    fn click(button: MouseButton, button_state: MouseButtonState) -> TrayIconEvent {
+        TrayIconEvent::Click {
+            id: TrayIconId::new("tray"),
+            rect: Rect::default(),
+            position: PhysicalPosition::default(),
+            button,
+            button_state,
+        }
+    }
+
+    fn double_click(button: MouseButton) -> TrayIconEvent {
+        TrayIconEvent::DoubleClick {
+            id: TrayIconId::new("tray"),
+            rect: Rect::default(),
+            position: PhysicalPosition::default(),
+            button,
+        }
+    }
+
+    #[test]
+    fn double_click_toggles_once_and_recovers_for_next_click() {
+        let filter = LeftClickFilter::default();
+
+        // Single click toggles once on release.
+        assert!(!filter.should_toggle(&click(MouseButton::Left, MouseButtonState::Down)));
+        assert!(filter.should_toggle(&click(MouseButton::Left, MouseButtonState::Up)));
+
+        // Double-click emits Down, Up, DoubleClick, Up -> toggles only once.
+        assert!(!filter.should_toggle(&click(MouseButton::Left, MouseButtonState::Down)));
+        assert!(filter.should_toggle(&click(MouseButton::Left, MouseButtonState::Up)));
+        assert!(!filter.should_toggle(&double_click(MouseButton::Left)));
+        assert!(!filter.should_toggle(&click(MouseButton::Left, MouseButtonState::Up)));
+
+        // If the second release was missed (e.g. dragged away), the next Down resets state.
+        assert!(!filter.should_toggle(&double_click(MouseButton::Left)));
+        assert!(!filter.should_toggle(&click(MouseButton::Left, MouseButtonState::Down)));
+        assert!(filter.should_toggle(&click(MouseButton::Left, MouseButtonState::Up)));
+
+        // Right-click never toggles.
+        assert!(!filter.should_toggle(&click(MouseButton::Right, MouseButtonState::Up)));
+        assert!(!filter.should_toggle(&double_click(MouseButton::Right)));
+    }
 }
